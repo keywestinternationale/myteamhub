@@ -2,7 +2,7 @@
  * Integration API for the existing Web Portal (server-to-server).
  *
  * The portal-side process calls these endpoints with `Authorization: Bearer <key>`:
- *   GET  /api/integration/v1/daily-sales?status=pending&limit=100
+ *   GET  /api/integration/v1/daily-sales?status=pending&limit=100&page=1
  *   POST /api/integration/v1/daily-sales/:id/status   { status, failureMessage? }
  *   PUT  /api/integration/v1/employees                { employees: [...] }
  *
@@ -18,10 +18,13 @@ export const INTEGRATION_BASE_PATH = "/api/integration/v1";
 
 const STATUSES = ["pending", "processing", "processed", "failed"] as const;
 type Status = (typeof STATUSES)[number];
+/** List filter: one status, or "all" for every report regardless of status. */
+export type StatusFilter = Status | "all";
 
 /** The DB functions the router needs; injectable so tests run without MySQL. */
 export type IntegrationStore = {
-  listDailySales(status: Status, limit: number): Promise<db.DailySalesRow[]>;
+  listDailySales(status: StatusFilter, limit: number, offset: number): Promise<db.DailySalesRow[]>;
+  countDailySales(status: StatusFilter): Promise<number>;
   getDailySalesById(id: string): Promise<db.DailySalesRow | undefined>;
   updateDailySalesStatus(
     id: string,
@@ -33,6 +36,7 @@ export type IntegrationStore = {
 
 const defaultStore: IntegrationStore = {
   listDailySales: db.listDailySalesByStatus,
+  countDailySales: db.countDailySalesByStatus,
   getDailySalesById: db.getDailySalesById,
   updateDailySalesStatus: db.updateDailySalesStatus,
   upsertPortalEmployees: db.upsertPortalEmployees,
@@ -78,8 +82,9 @@ export function requireIntegrationKey(getKeys = () => configuredKeyDigests()): R
 }
 
 export const listQuery = z.object({
-  status: z.enum(STATUSES).default("pending"),
+  status: z.enum([...STATUSES, "all"]).default("pending"),
   limit: z.coerce.number().int().min(1).max(500).default(100),
+  page: z.coerce.number().int().min(1).max(1_000_000).default(1),
 });
 
 export const statusBody = z
@@ -148,8 +153,15 @@ export function createIntegrationRouter(
       return;
     }
     try {
-      const rows = await store.listDailySales(parsed.data.status, parsed.data.limit);
-      res.json({ reports: rows.map(toApiReport) });
+      const { status, limit, page } = parsed.data;
+      const [rows, totalRecords] = await Promise.all([
+        store.listDailySales(status, limit, (page - 1) * limit),
+        store.countDailySales(status),
+      ]);
+      res.json({
+        reports: rows.map(toApiReport),
+        pagination: { page, limit, totalRecords, totalPages: Math.ceil(totalRecords / limit) },
+      });
     } catch {
       console.error("[integration] list daily sales failed");
       res.status(500).json({ error: "internal_error" });

@@ -1,4 +1,4 @@
-import { asc, eq, sql } from "drizzle-orm";
+import { asc, count, eq, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
 import {
   dailySalesInbox,
@@ -141,17 +141,30 @@ async function requireDb() {
   return db;
 }
 
+type DailySalesStatusFilter = DailySalesInbox["status"] | "all";
+
+const statusWhere = (status: DailySalesStatusFilter) =>
+  status === "all" ? undefined : eq(dailySalesInbox.status, status);
+
 export async function listDailySalesByStatus(
-  status: DailySalesInbox["status"],
+  status: DailySalesStatusFilter,
   limit: number,
+  offset = 0,
 ): Promise<DailySalesRow[]> {
   const db = await requireDb();
   return db
     .select()
     .from(dailySalesInbox)
-    .where(eq(dailySalesInbox.status, status))
+    .where(statusWhere(status))
     .orderBy(asc(dailySalesInbox.createdAt), asc(dailySalesInbox.id))
-    .limit(limit);
+    .limit(limit)
+    .offset(offset);
+}
+
+export async function countDailySalesByStatus(status: DailySalesStatusFilter): Promise<number> {
+  const db = await requireDb();
+  const [result] = await db.select({ total: count() }).from(dailySalesInbox).where(statusWhere(status));
+  return Number(result?.total ?? 0);
 }
 
 export async function getDailySalesById(id: string): Promise<DailySalesRow | undefined> {

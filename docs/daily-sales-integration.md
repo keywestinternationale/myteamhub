@@ -125,12 +125,17 @@ and paste the same key to use *Try it out* (these calls hit live data). Raw spec
 
 ```bash
 curl -H "Authorization: Bearer $KEY" \
-  "https://api.myteamhub.ph/api/integration/v1/daily-sales?status=pending&limit=100"
+  "https://api.myteamhub.ph/api/integration/v1/daily-sales?status=pending&limit=100&page=1"
 ```
 
-`status` is `pending` (default), `processing`, `processed` or `failed`; `limit` is 1–500 (default 100),
-oldest first. Response: `{ "reports": [ { id, idempotencyKey, employeeId, salesDate, location, store,
-totalAmount, items, status, failureMessage, createdAt, processedAt } ] }`. `totalAmount` is a decimal
+`status` is `pending` (default), `processing`, `processed`, `failed`, or `all` (every status); `limit` is
+the page size, 1–500 (default 100); `page` is 1-based (default 1). Oldest first. Response:
+`{ "reports": [ { id, idempotencyKey, employeeId, salesDate, location, store, totalAmount, items, status,
+failureMessage, createdAt, processedAt } ], "pagination": { "page": 1, "limit": 100, "totalRecords": 230,
+"totalPages": 3 } }`. `totalRecords` counts every report matching `status`. `totalPages` is 0 when there
+are none. A page past the end returns `"reports": []` with the same totals. A worker clearing `pending`
+should keep asking for page 1: rows drop out of `pending` as they are processed, so the offset would skip
+some. `totalAmount` is a decimal
 string (e.g. `"12500.00"`); `items` is an array (`[]` for amount-only reports).
 
 ### Update a report's status

@@ -86,30 +86,57 @@ export function buildOpenApiSpec() {
       "/daily-sales": {
         get: {
           tags: ["Daily Sales"],
-          summary: "List Daily Sales reports by status (oldest first)",
+          summary: "List Daily Sales reports by status, paged (oldest first)",
+          description:
+            "Offset paging: `page` is 1-based and `limit` is the page size. The response's `pagination` gives " +
+            "`totalRecords` and `totalPages` for the chosen status. A page past the end returns an empty `reports` " +
+            "array. A worker draining `pending` should keep requesting page 1, since processed rows leave the set.",
           operationId: "listDailySales",
           parameters: [
             {
               name: "status",
               in: "query",
-              schema: { type: "string", enum: ["pending", "processing", "processed", "failed"], default: "pending" },
+              description: "`all` returns reports of every status",
+              schema: {
+                type: "string",
+                enum: ["pending", "processing", "processed", "failed", "all"],
+                default: "pending",
+              },
             },
-            { name: "limit", in: "query", schema: { type: "integer", minimum: 1, maximum: 500, default: 100 } },
+            {
+              name: "limit",
+              in: "query",
+              description: "Page size",
+              schema: { type: "integer", minimum: 1, maximum: 500, default: 100 },
+            },
+            { name: "page", in: "query", description: "1-based page number", schema: { type: "integer", minimum: 1, default: 1 } },
           ],
           responses: {
             "200": {
-              description: "Reports",
+              description: "One page of reports plus paging totals",
               content: {
                 "application/json": {
                   schema: {
                     type: "object",
-                    properties: { reports: { type: "array", items: { $ref: "#/components/schemas/DailySalesReport" } } },
-                    required: ["reports"],
+                    properties: {
+                      reports: { type: "array", items: { $ref: "#/components/schemas/DailySalesReport" } },
+                      pagination: {
+                        type: "object",
+                        properties: {
+                          page: { type: "integer", example: 1 },
+                          limit: { type: "integer", example: 100 },
+                          totalRecords: { type: "integer", description: "Reports matching the status filter", example: 230 },
+                          totalPages: { type: "integer", description: "ceil(totalRecords / limit); 0 when empty", example: 3 },
+                        },
+                        required: ["page", "limit", "totalRecords", "totalPages"],
+                      },
+                    },
+                    required: ["reports", "pagination"],
                   },
                 },
               },
             },
-            "400": errorResponse("Invalid status or limit."),
+            "400": errorResponse("Invalid status, limit or page."),
             ...commonErrors,
           },
         },

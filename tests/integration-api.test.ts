@@ -39,7 +39,12 @@ function row(overrides: Partial<DailySalesRow> = {}): DailySalesRow {
 
 function fakeStore(rows: DailySalesRow[] = [row()]) {
   const store = {
-    listDailySales: vi.fn(async (status: string) => rows.filter((r) => r.status === status)),
+    listDailySales: vi.fn(async (status: string, limit: number, offset: number) =>
+      rows.filter((r) => status === "all" || r.status === status).slice(offset, offset + limit),
+    ),
+    countDailySales: vi.fn(async (status: string) =>
+      rows.filter((r) => status === "all" || r.status === status).length,
+    ),
     getDailySalesById: vi.fn(async (id: string) => rows.find((r) => r.id === id)),
     updateDailySalesStatus: vi.fn(async () => {}),
     upsertPortalEmployees: vi.fn(async () => {}),
@@ -109,8 +114,9 @@ describe("GET /daily-sales", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("cache-control")).toBe("no-store");
     const body = await res.json();
-    expect(store.listDailySales).toHaveBeenCalledWith("pending", 100);
+    expect(store.listDailySales).toHaveBeenCalledWith("pending", 100, 0);
     expect(body.reports).toHaveLength(1);
+    expect(body.pagination).toEqual({ page: 1, limit: 100, totalRecords: 1, totalPages: 1 });
     expect(body.reports[0]).toMatchObject({
       id: "r1",
       totalAmount: "12500.00",
@@ -118,10 +124,43 @@ describe("GET /daily-sales", () => {
     });
   });
 
-  it("validates status and limit", async () => {
+  it("validates status, limit and page", async () => {
     const base = await start(fakeStore());
-    expect((await fetch(`${base}/daily-sales?status=bogus`, { headers: auth() })).status).toBe(400);
-    expect((await fetch(`${base}/daily-sales?limit=9999`, { headers: auth() })).status).toBe(400);
+    for (const q of ["status=bogus", "limit=9999", "limit=0", "page=0", "page=-1", "page=1.5", "page=abc"]) {
+      expect((await fetch(`${base}/daily-sales?${q}`, { headers: auth() })).status, q).toBe(400);
+    }
+  });
+
+  const many = Array.from({ length: 5 }, (_, i) =>
+    row({ id: `r${i + 1}`, status: i === 4 ? "processed" : "pending" }),
+  );
+
+  it("pages with offset and reports total records and pages", async () => {
+    const store = fakeStore(many);
+    const base = await start(store);
+    const res = await fetch(`${base}/daily-sales?limit=3&page=2`, { headers: auth() });
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(store.listDailySales).toHaveBeenCalledWith("pending", 3, 3);
+    expect(store.countDailySales).toHaveBeenCalledWith("pending");
+    expect(body.reports.map((r: { id: string }) => r.id)).toEqual(["r4"]);
+    expect(body.pagination).toEqual({ page: 2, limit: 3, totalRecords: 4, totalPages: 2 });
+  });
+
+  it("returns every status with status=all", async () => {
+    const base = await start(fakeStore(many));
+    const body = await (await fetch(`${base}/daily-sales?status=all&limit=2`, { headers: auth() })).json();
+    expect(body.reports).toHaveLength(2);
+    expect(body.pagination).toEqual({ page: 1, limit: 2, totalRecords: 5, totalPages: 3 });
+  });
+
+  it("returns an empty page past the end, and zero pages when nothing matches", async () => {
+    const base = await start(fakeStore(many));
+    const past = await (await fetch(`${base}/daily-sales?limit=3&page=9`, { headers: auth() })).json();
+    expect(past.reports).toEqual([]);
+    expect(past.pagination).toEqual({ page: 9, limit: 3, totalRecords: 4, totalPages: 2 });
+    const none = await (await fetch(`${base}/daily-sales?status=failed`, { headers: auth() })).json();
+    expect(none).toEqual({ reports: [], pagination: { page: 1, limit: 100, totalRecords: 0, totalPages: 0 } });
   });
 });
 
