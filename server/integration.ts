@@ -2,7 +2,8 @@
  * Integration API for the existing Web Portal (server-to-server).
  *
  * The portal-side process calls these endpoints with `Authorization: Bearer <key>`:
- *   GET  /api/integration/v1/daily-sales?status=pending&limit=100&page=1
+ *   GET  /api/integration/v1/daily-sales?status=pending&limit=100
+ *   GET  /api/integration/v1/daily-sales/paged?status=all&pageSize=50&page=1
  *   POST /api/integration/v1/daily-sales/:id/status   { status, failureMessage? }
  *   PUT  /api/integration/v1/employees                { employees: [...] }
  *
@@ -82,8 +83,13 @@ export function requireIntegrationKey(getKeys = () => configuredKeyDigests()): R
 }
 
 export const listQuery = z.object({
-  status: z.enum([...STATUSES, "all"]).default("pending"),
+  status: z.enum(STATUSES).default("pending"),
   limit: z.coerce.number().int().min(1).max(500).default(100),
+});
+
+export const pagedQuery = z.object({
+  status: z.enum([...STATUSES, "all"]).default("all"),
+  pageSize: z.coerce.number().int().min(1).max(500).default(50),
   page: z.coerce.number().int().min(1).max(1_000_000).default(1),
 });
 
@@ -153,17 +159,32 @@ export function createIntegrationRouter(
       return;
     }
     try {
-      const { status, limit, page } = parsed.data;
+      const rows = await store.listDailySales(parsed.data.status, parsed.data.limit, 0);
+      res.json({ reports: rows.map(toApiReport) });
+    } catch {
+      console.error("[integration] list daily sales failed");
+      res.status(500).json({ error: "internal_error" });
+    }
+  });
+
+  router.get("/daily-sales/paged", async (req, res) => {
+    const parsed = pagedQuery.safeParse(req.query);
+    if (!parsed.success) {
+      res.status(400).json({ error: "invalid_request", issues: parsed.error.issues });
+      return;
+    }
+    try {
+      const { status, pageSize, page } = parsed.data;
       const [rows, totalRecords] = await Promise.all([
-        store.listDailySales(status, limit, (page - 1) * limit),
+        store.listDailySales(status, pageSize, (page - 1) * pageSize),
         store.countDailySales(status),
       ]);
       res.json({
         reports: rows.map(toApiReport),
-        pagination: { page, limit, totalRecords, totalPages: Math.ceil(totalRecords / limit) },
+        pagination: { page, pageSize, totalRecords, totalPages: Math.ceil(totalRecords / pageSize) },
       });
     } catch {
-      console.error("[integration] list daily sales failed");
+      console.error("[integration] list paged daily sales failed");
       res.status(500).json({ error: "internal_error" });
     }
   });

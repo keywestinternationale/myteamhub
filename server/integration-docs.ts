@@ -86,30 +86,58 @@ export function buildOpenApiSpec() {
       "/daily-sales": {
         get: {
           tags: ["Daily Sales"],
-          summary: "List Daily Sales reports by status, paged (oldest first)",
-          description:
-            "Offset paging: `page` is 1-based and `limit` is the page size. The response's `pagination` gives " +
-            "`totalRecords` and `totalPages` for the chosen status. A page past the end returns an empty `reports` " +
-            "array. A worker draining `pending` should keep requesting page 1, since processed rows leave the set.",
+          summary: "List Daily Sales reports by status (oldest first)",
           operationId: "listDailySales",
           parameters: [
             {
               name: "status",
               in: "query",
-              description: "`all` returns reports of every status",
-              schema: {
-                type: "string",
-                enum: ["pending", "processing", "processed", "failed", "all"],
-                default: "pending",
+              schema: { type: "string", enum: ["pending", "processing", "processed", "failed"], default: "pending" },
+            },
+            { name: "limit", in: "query", schema: { type: "integer", minimum: 1, maximum: 500, default: 100 } },
+          ],
+          responses: {
+            "200": {
+              description: "Reports",
+              content: {
+                "application/json": {
+                  schema: {
+                    type: "object",
+                    properties: { reports: { type: "array", items: { $ref: "#/components/schemas/DailySalesReport" } } },
+                    required: ["reports"],
+                  },
+                },
               },
             },
+            "400": errorResponse("Invalid status or limit."),
+            ...commonErrors,
+          },
+        },
+      },
+      "/daily-sales/paged": {
+        get: {
+          tags: ["Daily Sales"],
+          summary: "List Daily Sales reports page by page, with totals (oldest first)",
+          description:
+            "Offset paging for browsing or reporting. `page` is 1-based; `pageSize` is the number of reports per page. " +
+            "`pagination.totalRecords` counts every report matching `status`; `pagination.totalPages` is " +
+            "ceil(totalRecords / pageSize) (0 when none). A page past the end returns an empty `reports` array. " +
+            "To drain the pending queue, use `GET /daily-sales` instead.",
+          operationId: "listDailySalesPaged",
+          parameters: [
             {
-              name: "limit",
+              name: "status",
               in: "query",
-              description: "Page size",
-              schema: { type: "integer", minimum: 1, maximum: 500, default: 100 },
+              description: "`all` (default) returns reports of every status",
+              schema: { type: "string", enum: ["all", "pending", "processing", "processed", "failed"], default: "all" },
             },
             { name: "page", in: "query", description: "1-based page number", schema: { type: "integer", minimum: 1, default: 1 } },
+            {
+              name: "pageSize",
+              in: "query",
+              description: "Reports per page",
+              schema: { type: "integer", minimum: 1, maximum: 500, default: 50 },
+            },
           ],
           responses: {
             "200": {
@@ -124,11 +152,11 @@ export function buildOpenApiSpec() {
                         type: "object",
                         properties: {
                           page: { type: "integer", example: 1 },
-                          limit: { type: "integer", example: 100 },
-                          totalRecords: { type: "integer", description: "Reports matching the status filter", example: 230 },
-                          totalPages: { type: "integer", description: "ceil(totalRecords / limit); 0 when empty", example: 3 },
+                          pageSize: { type: "integer", example: 50 },
+                          totalRecords: { type: "integer", example: 230 },
+                          totalPages: { type: "integer", example: 5 },
                         },
-                        required: ["page", "limit", "totalRecords", "totalPages"],
+                        required: ["page", "pageSize", "totalRecords", "totalPages"],
                       },
                     },
                     required: ["reports", "pagination"],
@@ -136,7 +164,7 @@ export function buildOpenApiSpec() {
                 },
               },
             },
-            "400": errorResponse("Invalid status, limit or page."),
+            "400": errorResponse("Invalid status, page or pageSize."),
             ...commonErrors,
           },
         },

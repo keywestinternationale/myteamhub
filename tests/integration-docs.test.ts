@@ -82,7 +82,7 @@ describe("OpenAPI spec", () => {
   it("documents every route with bearer auth required globally", () => {
     const spec = buildOpenApiSpec();
     expect(spec.security).toEqual([{ bearerAuth: [] }]);
-    expect(Object.keys(spec.paths).sort()).toEqual(["/daily-sales", "/daily-sales/{id}/status", "/employees"]);
+    expect(Object.keys(spec.paths).sort()).toEqual(["/daily-sales", "/daily-sales/paged", "/daily-sales/{id}/status", "/employees"]);
   });
 
   it("derives request bodies from the live zod schemas", () => {

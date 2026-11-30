@@ -116,7 +116,7 @@ describe("GET /daily-sales", () => {
     const body = await res.json();
     expect(store.listDailySales).toHaveBeenCalledWith("pending", 100, 0);
     expect(body.reports).toHaveLength(1);
-    expect(body.pagination).toEqual({ page: 1, limit: 100, totalRecords: 1, totalPages: 1 });
+    expect(body).not.toHaveProperty("pagination");
     expect(body.reports[0]).toMatchObject({
       id: "r1",
       totalAmount: "12500.00",
@@ -124,43 +124,66 @@ describe("GET /daily-sales", () => {
     });
   });
 
-  it("validates status, limit and page", async () => {
-    const base = await start(fakeStore());
-    for (const q of ["status=bogus", "limit=9999", "limit=0", "page=0", "page=-1", "page=1.5", "page=abc"]) {
-      expect((await fetch(`${base}/daily-sales?${q}`, { headers: auth() })).status, q).toBe(400);
-    }
+  it("validates status and limit, and keeps its original contract (no all, no paging)", async () => {
+    const store = fakeStore();
+    const base = await start(store);
+    expect((await fetch(`${base}/daily-sales?status=bogus`, { headers: auth() })).status).toBe(400);
+    expect((await fetch(`${base}/daily-sales?limit=9999`, { headers: auth() })).status).toBe(400);
+    expect((await fetch(`${base}/daily-sales?status=all`, { headers: auth() })).status).toBe(400);
+    expect(store.countDailySales).not.toHaveBeenCalled();
   });
+});
 
+describe("GET /daily-sales/paged", () => {
   const many = Array.from({ length: 5 }, (_, i) =>
     row({ id: `r${i + 1}`, status: i === 4 ? "processed" : "pending" }),
   );
+  const get = async (base: string, q = "") => fetch(`${base}/daily-sales/paged${q}`, { headers: auth() });
 
-  it("pages with offset and reports total records and pages", async () => {
+  it("defaults to all statuses, page 1, pageSize 50", async () => {
     const store = fakeStore(many);
     const base = await start(store);
-    const res = await fetch(`${base}/daily-sales?limit=3&page=2`, { headers: auth() });
+    const res = await get(base);
     expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store");
     const body = await res.json();
+    expect(store.listDailySales).toHaveBeenCalledWith("all", 50, 0);
+    expect(body.reports).toHaveLength(5);
+    expect(body.reports[0].items).toEqual([{ item: "Toy", quantity: 2, totalAmount: 500 }]);
+    expect(body.pagination).toEqual({ page: 1, pageSize: 50, totalRecords: 5, totalPages: 1 });
+  });
+
+  it("pages with offset and reports total records and pages for the status", async () => {
+    const store = fakeStore(many);
+    const base = await start(store);
+    const body = await (await get(base, "?status=pending&pageSize=3&page=2")).json();
     expect(store.listDailySales).toHaveBeenCalledWith("pending", 3, 3);
     expect(store.countDailySales).toHaveBeenCalledWith("pending");
     expect(body.reports.map((r: { id: string }) => r.id)).toEqual(["r4"]);
-    expect(body.pagination).toEqual({ page: 2, limit: 3, totalRecords: 4, totalPages: 2 });
-  });
-
-  it("returns every status with status=all", async () => {
-    const base = await start(fakeStore(many));
-    const body = await (await fetch(`${base}/daily-sales?status=all&limit=2`, { headers: auth() })).json();
-    expect(body.reports).toHaveLength(2);
-    expect(body.pagination).toEqual({ page: 1, limit: 2, totalRecords: 5, totalPages: 3 });
+    expect(body.pagination).toEqual({ page: 2, pageSize: 3, totalRecords: 4, totalPages: 2 });
   });
 
   it("returns an empty page past the end, and zero pages when nothing matches", async () => {
     const base = await start(fakeStore(many));
-    const past = await (await fetch(`${base}/daily-sales?limit=3&page=9`, { headers: auth() })).json();
+    const past = await (await get(base, "?pageSize=3&page=9")).json();
     expect(past.reports).toEqual([]);
-    expect(past.pagination).toEqual({ page: 9, limit: 3, totalRecords: 4, totalPages: 2 });
-    const none = await (await fetch(`${base}/daily-sales?status=failed`, { headers: auth() })).json();
-    expect(none).toEqual({ reports: [], pagination: { page: 1, limit: 100, totalRecords: 0, totalPages: 0 } });
+    expect(past.pagination).toEqual({ page: 9, pageSize: 3, totalRecords: 5, totalPages: 2 });
+    const none = await (await get(base, "?status=failed")).json();
+    expect(none).toEqual({ reports: [], pagination: { page: 1, pageSize: 50, totalRecords: 0, totalPages: 0 } });
+  });
+
+  it("validates status, page and pageSize", async () => {
+    const base = await start(fakeStore());
+    for (const q of ["status=bogus", "pageSize=9999", "pageSize=0", "page=0", "page=-1", "page=1.5", "page=abc"]) {
+      expect((await get(base, `?${q}`)).status, q).toBe(400);
+    }
+  });
+
+  it("requires the key", async () => {
+    const store = fakeStore();
+    const base = await start(store);
+    expect((await fetch(`${base}/daily-sales/paged`)).status).toBe(401);
+    expect(store.countDailySales).not.toHaveBeenCalled();
   });
 });
 
